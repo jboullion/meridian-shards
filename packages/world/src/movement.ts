@@ -139,6 +139,7 @@ export class PlayerMover {
     if ((input.forward || input.strafe) && this.room && this.valid && now >= this.nextMoveTime) {
       this.step(input, dt, now, objects, selfId);
     }
+    this.followFloor();
     this.settleHeight(dt);
     this.updateServer(now);
   }
@@ -261,6 +262,24 @@ export class PlayerMover {
       this.lastSplash = now;
     }
     if (depth === 0) this.lastSplash = -1;
+  }
+
+  /**
+   * Ours: a floor that moves under us while we stand still (a lift, BP_SECTOR_MOVE) carries us
+   * with it. step() only reads the floor when we walk, so the eye stayed where it was and a
+   * rising platform swallowed it until the next step. Standing on the floor, we ride it, up or
+   * down a step at a time; a floor that drops further at once, or one we're in the air above,
+   * we fall or climb to as step() would have us.
+   */
+  private followFloor(): void {
+    if (!this.valid) return;
+    const fz = this.floorBase(this.x, this.y);
+    if (fz === null || fz === this.destZ) return;
+    const standing = this.vZ === 0 && this.z === this.destZ;
+    this.destZ = fz;
+    if (standing && (fz > this.z || this.z - fz <= MAX_STEP_HEIGHT)) this.z = fz;
+    else if (fz > this.z && this.vZ <= 0) this.vZ = CLIMB_VELOCITY;
+    else if (fz < this.z && this.vZ >= 0) this.vZ = FALL_VELOCITY;
   }
 
   /** moveobj.c MoveSingleVertically for the player. */

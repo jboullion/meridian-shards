@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { ANIMATE, CHANGE_OVERRIDE, CTF, RA } from "@shards/protocol";
-import { WF, parseRoo } from "@shards/formats";
+import { WF, leafAt, parseRoo } from "@shards/formats";
 import { LiveRoom } from "../src/roomAnim.ts";
 import { PlayerMover } from "../src/movement.ts";
 
@@ -119,5 +119,41 @@ describe.skipIf(!have)("room changes (roomanim.c)", () => {
     sector.flags = 0x1 | (3 << 4) | 0x80;
     live.apply({ type: "sectorChange", sector: 99, depth: CHANGE_OVERRIDE, scroll: 2 });
     expect(sector.flags).toBe(0x1 | (2 << 2) | (3 << 4) | 0x80);
+  });
+});
+
+describe.skipIf(!existsSync(join(ASSETS, "g9.roo")))("standing on a lift", () => {
+  // g9.kod: SECTOR_PLATFORM = 3, the arena's central stands, a floor that lifts 264 -> 800 at 15
+  const PLATFORM = 3;
+
+  test("a rising or sinking floor carries a player who stands still on it", () => {
+    const live = new LiveRoom(load("g9.roo"));
+    live.apply({ type: "sectorMove", animation: ANIMATE.FLOOR_LIFT, sector: PLATFORM, height: 264, speed: 0 });
+    const m = new PlayerMover({ move: () => {}, turn: () => {} });
+    m.room = live.room;
+    // Somewhere on the platform
+    let spot: [number, number] | null = null;
+    for (let y = 0; y < 64 * 1024 && !spot; y += 256)
+      for (let x = 0; x < 96 * 1024 && !spot; x += 256) {
+        const leaf = leafAt(live.room, x, y);
+        if (leaf?.sector && live.room.sectors[leaf.sector - 1].serverId === PLATFORM) spot = [x, y];
+      }
+    expect(spot).not.toBeNull();
+    m.place(spot![0], spot![1], 0);
+    const still = { forward: 0, strafe: 0, run: false };
+    const frames = (ms: number) => {
+      for (let t = 0; t < ms; t += 16) {
+        live.tick(16);
+        m.update(still, 16, 1000 + t, [], 0);
+        expect(m.z).toBe(m.floorBase(m.x, m.y));
+      }
+    };
+    expect(m.z).toBe(264 * 16);
+    live.apply({ type: "sectorMove", animation: ANIMATE.FLOOR_LIFT, sector: PLATFORM, height: 800, speed: 15 });
+    frames(5000);
+    expect(m.z).toBeGreaterThan(264 * 16 + 1000);
+    live.apply({ type: "sectorMove", animation: ANIMATE.FLOOR_LIFT, sector: PLATFORM, height: 264, speed: 15 });
+    frames(40000);
+    expect(m.z).toBe(264 * 16);
   });
 });
